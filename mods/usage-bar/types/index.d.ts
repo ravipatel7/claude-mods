@@ -1,4 +1,3 @@
-export type Tokens = { input: number; output: number; cacheRead: number }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
 /** What the theme-studio mod publishes (its own contract, mirrored here): read only, for the theme picker. */
@@ -19,9 +18,7 @@ declare module 'claude-code' {
       current: StudioCurrent
     }
     'usage-bar': {
-      tokens: Tokens
       limits: Limit[]
-      usd: number | null
       now: number
     }
   }
