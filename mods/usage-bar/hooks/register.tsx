@@ -1,11 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register } from 'claude-code'
 
-import type { Limit, Tokens } from '../types'
+import type { Limit } from '../types'
 
-const tokens = atom({ plugin: 'usage-bar', key: 'tokens' } as const, { input: 0, output: 0, cacheRead: 0 })
 const limits = atom({ plugin: 'usage-bar', key: 'limits' } as const, [])
-const usd = atom({ plugin: 'usage-bar', key: 'usd' } as const, null)
 const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
 
 // Lucide icons (ISC license), 24x24 stroke paths.
@@ -13,10 +11,6 @@ const ICONS = {
   gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
-  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
-  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
-  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
-  dollar: '<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>',
 }
 type IconName = keyof typeof ICONS
 
@@ -24,10 +18,6 @@ type IconName = keyof typeof ICONS
 const TINTS = {
   sage: ['#e4ebe5', '#5d7a64', '#263129', '#9cc2a5'],
   violet: ['#e8e5f6', '#6f5fc4', '#2b2843', '#b4a9f2'],
-  peach: ['#f6e3dc', '#bf5f45', '#3b2a25', '#f0a48c'],
-  mint: ['#e1ede3', '#4a8a58', '#233128', '#8fd29e'],
-  blue: ['#e2e6f7', '#5466c2', '#262c40', '#a5b2f6'],
-  sand: ['#f1ebd4', '#9c8228', '#352f1e', '#e2c96f'],
 }
 type Tint = keyof typeof TINTS
 
@@ -35,9 +25,6 @@ const WINDOWS = [
   { kind: 'five_hour', label: '5h', icon: 'gauge', tint: 'sage', ms: 5 * 3600_000 },
   { kind: 'seven_day', label: '7d', icon: 'calendar', tint: 'violet', ms: 7 * 86400_000 },
 ] as const
-
-export const fmtTokens = (n: number) =>
-  n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${n}`
 
 export const fmtLeft = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60_000))
@@ -51,10 +38,9 @@ type Piece =
   | { t: 'bar'; pct: number; pace: number | null; w?: number }
   | { t: 'sep' }
 
-// `group` starts a new cluster; leftover width goes into the gaps before clusters.
-type Pill = { key: string; tint: Tint; alt: string; pieces: Piece[]; group?: boolean }
+type Pill = { key: string; tint: Tint; alt: string; pieces: Piece[] }
 
-const buildPills = (t: Tokens, ls: Limit[], cost: number | null, at: number): Pill[] => {
+const buildPills = (ls: Limit[], at: number): Pill[] => {
   const pills: Pill[] = []
   for (const w of WINDOWS) {
     const l = ls.find(x => x.kind === w.kind)
@@ -73,20 +59,12 @@ const buildPills = (t: Tokens, ls: Limit[], cost: number | null, at: number): Pi
     if (left !== null) pieces.push({ t: 'sep' }, { t: 'icon', name: 'history' }, { t: 'text', s: fmtLeft(left), muted: true })
     pills.push({ key: w.kind, tint: w.tint, alt: `${w.label} limit ${pct}% used${left !== null ? `, resets in ${fmtLeft(left)}` : ''}`, pieces })
   }
-  const stat = (key: string, tint: Tint, name: IconName, s: string, alt: string): Pill =>
-    ({ key, tint, alt, pieces: [{ t: 'icon', name }, { t: 'text', s }] })
-  pills.push(
-    { ...stat('in', 'peach', 'upload', fmtTokens(t.input), `${fmtTokens(t.input)} input tokens`), group: true },
-    stat('out', 'mint', 'download', fmtTokens(t.output), `${fmtTokens(t.output)} output tokens`),
-    stat('cache', 'blue', 'layers', fmtTokens(t.cacheRead), `${fmtTokens(t.cacheRead)} cached input tokens`),
-  )
-  if (cost !== null) pills.push({ ...stat('usd', 'sand', 'dollar', `$${cost.toFixed(2)}`, `$${cost.toFixed(2)} session cost`), group: true })
   return pills
 }
 
 // --- Desktop: one SVG per pill; colors switch with prefers-color-scheme. ---
 
-const H = 24, PAD = 8, ICON = 14, GAP = 5, CW = 7.3, BAR_W = 44, BAR_MAX = 140, FONT = 12, PILL_GAP = 6
+const H = 24, PAD = 8, ICON = 14, GAP = 5, CW = 7.3, BAR_W = 44, FONT = 12, PILL_GAP = 6
 // ponytail: desktop reports width in code-font cells, not px; calibrated by eye. Tune if the row over/undershoots.
 const CELL_PX = 7.8
 
@@ -123,22 +101,18 @@ const pillSvg = (tint: Tint, pieces: Piece[], x0: number) => {
 const tintCss = (i: 0 | 2) =>
   Object.entries(TINTS).map(([k, v]) => `.t-${k}{--bg:${v[i]};--ac:${v[i + 1]}}`).join('')
 
-// The whole row as one SVG: with no width the surface scales it to fit, so it never wraps.
-// The whole row as one SVG sized to `avail` px: bars stretch first (up to BAR_MAX),
-// the rest spreads into the gaps between clusters. Narrower than natural, it scales down.
+// The whole row as one SVG sized to `avail` px: the bars stretch so the pills fill it.
+// Narrower than natural, the surface scales it down rather than wrapping.
 const naturalW = (pills: Pill[]) =>
   pills.reduce((a, p) => a + pillSvg(p.tint, p.pieces, 0).width, 0) + PILL_GAP * (pills.length - 1)
 
 export const rowSvg = (pills: Pill[], avail = 0) => {
-  const natural = naturalW(pills)
-  let extra = Math.max(0, avail - natural)
+  const extra = Math.max(0, avail - naturalW(pills))
   const bars = pills.flatMap(p => p.pieces.filter(x => x.t === 'bar'))
-  const grow = bars.length ? Math.min(extra / bars.length, BAR_MAX - BAR_W) : 0
-  extra -= grow * bars.length
-  const breaks = pills.filter((p, i) => i > 0 && p.group).length
+  // Floor per bar so rounded pill widths never overshoot `avail`.
+  const grow = bars.length ? Math.floor(extra / bars.length) : 0
   let x = 0
-  const groups = pills.map((p, i) => {
-    if (i > 0 && p.group && breaks) x += extra / breaks
+  const groups = pills.map(p => {
     const pieces = p.pieces.map(q => (q.t === 'bar' ? { ...q, w: BAR_W + grow } : q))
     const g = pillSvg(p.tint, pieces, Math.round(x))
     x += g.width + PILL_GAP
@@ -157,10 +131,10 @@ export const rowSvg = (pills: Pill[], avail = 0) => {
 // --- Terminal: text in theme color keys, so light and dark themes both read. ---
 
 const TERM_ICON: Record<IconName, string> = {
-  gauge: '◷', calendar: '▦', history: '↺', upload: '↑', download: '↓', layers: '≋', dollar: '$',
+  gauge: '◷', calendar: '▦', history: '↺',
 }
 const TERM_COLOR: Record<Tint, string> = {
-  sage: 'success', violet: 'permission', peach: 'claude', mint: 'success', blue: 'suggestion', sand: 'warning',
+  sage: 'success', violet: 'permission',
 }
 const termBar = (pct: number) => {
   const n = Math.round((Math.max(0, Math.min(100, pct)) / 100) * 8)
@@ -168,8 +142,8 @@ const termBar = (pct: number) => {
 }
 
 // Markdown for surfaces that show the row's text, and for the model.
-export const summary = (t: Tokens, ls: Limit[], cost: number | null, at: number) => {
-  const lines = WINDOWS.flatMap(w => {
+export const summary = (ls: Limit[], at: number) =>
+  WINDOWS.flatMap(w => {
     const l = ls.find(x => x.kind === w.kind)
     if (!l) return []
     const left = l.resetsAt && at ? Date.parse(l.resetsAt) - at : NaN
@@ -177,11 +151,7 @@ export const summary = (t: Tokens, ls: Limit[], cost: number | null, at: number)
     const pace = Math.round(Math.min(1, Math.max(0, 1 - left / w.ms)) * 100)
     const flag = l.percentUsed > pace ? ' · ahead of pace' : ''
     return [`**${w.label}** ${Math.round(l.percentUsed)}% used · ${pace}% of window elapsed${flag} · resets in ${fmtLeft(left)}`]
-  })
-  const tok = `↑ ${fmtTokens(t.input)} in · ↓ ${fmtTokens(t.output)} out · ${fmtTokens(t.cacheRead)} cached`
-  lines.push(cost === null ? tok : `${tok} · **$${cost.toFixed(2)}**`)
-  return lines.join('  \n')
-}
+  }).join('  \n') || 'No rate limits reported (they show on a Pro or Max subscription).'
 
 const PANE = 'usage-bar'
 const openPane = ($: { ui: { open: (a: { id: string; title: string }) => Promise<unknown> } }) =>
@@ -206,27 +176,14 @@ const termTree = ({ Box, Text }: TermEls, pills: Pill[]) => (
   </Box>
 )
 
-// One row when it fits (or shrinks <15%); otherwise limits on top, tokens + cost below.
 type SvgEls = ElementTable<'desktop' | 'vscode' | 'mobile'>
-const svgTree = ({ Box, Svg }: SvgEls, pills: Pill[], columns: number) => {
+const svgTree = ({ Svg }: SvgEls, pills: Pill[], columns: number) => {
   const avail = Math.floor(columns * CELL_PX)
-  // Lay out at `layout` px, draw at `avail`: every row then shares one scale.
-  const row = (ps: Pill[], layout: number) =>
-    <Svg source={rowSvg(ps, layout)} alt={ps.map(p => p.alt).join('; ')} width={avail} />
-  const split = pills.findIndex(p => p.group)
-  if (split <= 0 || naturalW(pills) * 0.85 <= avail) return row(pills, avail)
-  const [top, bottom] = [pills.slice(0, split), pills.slice(split)]
-  const layout = Math.max(avail, naturalW(top), naturalW(bottom))
-  return (
-    <Box flexDirection="column" gap={1}>
-      {row(top, layout)}
-      {row(bottom, layout)}
-    </Box>
-  )
+  return <Svg source={rowSvg(pills, avail)} alt={pills.map(p => p.alt).join('; ')} width={avail} />
 }
 
 const currentPills = async ($: Parameters<typeof read>[0]) =>
-  buildPills(await read($, tokens), await read($, limits), await read($, usd), await read($, now))
+  buildPills(await read($, limits), await read($, now))
 
 // With the theme-studio mod installed, a row of two dropdowns under the pills picks its
 // look and mode through its /look command. Without it, the value is unset and no row draws.
@@ -263,7 +220,6 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const u = await $.session.usage()
     await update($, limits, () => u.rateLimits)
-    await update($, usd, () => u.cost?.usd ?? null)
     const tick = async () => {
       const ms = await $.clock.now()
       await update($, now, () => ms)
@@ -271,7 +227,7 @@ export const register: Register = on => {
     await tick()
     // ponytail: minute tick only drives the reset countdown; finer is wasted redraws.
     $.clock.every(60_000, () => void tick())
-    await $.command.register({ name: 'usage-bar', description: 'Show rate limits, tokens and cost in a pane' })
+    await $.command.register({ name: 'usage-bar', description: 'Show 5h / 7d rate limits in a pane' })
     // VS Code has no band above the prompt, so the pane stands in for it there.
     if ((await $.session.surfaces()).includes('vscode')) void openPane($)
     return next(e)
@@ -286,7 +242,7 @@ export const register: Register = on => {
   // (Remote Control on a phone mirrors text only) show the markdown summary.
   on('command.run', { command: 'usage-bar' }, async $ => {
     void openPane($)
-    return { text: summary(await read($, tokens), await read($, limits), await read($, usd), await read($, now)) }
+    return { text: summary(await read($, limits), await read($, now)) }
   })
 
   on('ui.render', { component: 'CommandOutput', props: { command: 'usage-bar' } }, async ($, e) => {
@@ -299,19 +255,6 @@ export const register: Register = on => {
 
   on('session.measure', async ($, e, next) => {
     await update($, limits, () => e.rateLimits)
-    if (e.cost) await update($, usd, () => e.cost!.usd)
-    return next(e)
-  })
-
-  on('turn.complete', async ($, e, next) => {
-    const u = e.usage
-    if (u) {
-      await update($, tokens, (t: Tokens) => ({
-        input: t.input + u.input_tokens + u.cache_creation_input_tokens,
-        output: t.output + u.output_tokens,
-        cacheRead: t.cacheRead + u.cache_read_input_tokens,
-      }))
-    }
     return next(e)
   })
 
