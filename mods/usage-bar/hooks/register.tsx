@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { ElementTable, EngineInterface, Register } from 'claude-code'
 
 import type { Limit } from '../types'
+import { CRITTER_H, critterSvg } from './critter'
 
 const limits = atom({ plugin: 'usage-bar', key: 'limits' } as const, [])
 const now = atom({ plugin: 'usage-bar', key: 'now' } as const, 0)
@@ -91,7 +92,9 @@ const pillSvg = (tint: Tint, pieces: Piece[], x0: number) => {
         const fill = (Math.max(0, Math.min(100, p.pct)) / 100) * bw
         const mark = p.pace === null ? '' : `<rect x="${(at + p.pace * (bw - 2)).toFixed(1)}" y="${mid - 6}" width="2" height="12" rx="1" class="mk"/>`
         return `<rect x="${at}" y="${mid - 2.5}" width="${bw}" height="5" rx="2.5" class="tr"/>` +
-          `<rect x="${at}" y="${mid - 2.5}" width="${fill.toFixed(1)}" height="5" rx="2.5" class="fi"/>${mark}`
+          `<rect x="${at}" y="${mid - 2.5}" width="${fill.toFixed(1)}" height="5" rx="2.5" class="fi"/>` +
+          // A nested svg clips the sheen to the filled part.
+          `<svg x="${at}" y="${mid - 2.5}" width="${fill.toFixed(1)}" height="5"><rect x="-30" width="30" height="5" rx="2.5" class="sh" style="--to:${Math.ceil(fill) + 30}px"/></svg>${mark}`
       }
     }
   }).join('')
@@ -124,7 +127,11 @@ export const rowSvg = (pills: Pill[], avail = 0) => {
     `@media (prefers-color-scheme:dark){svg{--fg:#ecebe8;--mu:#a9aea9;--tr:rgba(255,255,255,.18);--mk:#ecebe8}${tintCss(2)}}` +
     `.pill{fill:var(--bg)}.ic{fill:none;stroke:var(--ac);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}` +
     `text{font:500 ${FONT}px ui-monospace,"SF Mono",Menlo,monospace;dominant-baseline:central}` +
-    `.fg{fill:var(--fg)}.mu{fill:var(--mu)}.b{font-weight:700;fill:var(--fg)}.tr{fill:var(--tr)}.fi{fill:var(--ac)}.mk{fill:var(--mk)}`
+    `.fg{fill:var(--fg)}.mu{fill:var(--mu)}.b{font-weight:700;fill:var(--fg)}.tr{fill:var(--tr)}.fi{fill:var(--ac)}.mk{fill:var(--mk)}` +
+    `.fi{filter:drop-shadow(0 0 3px var(--ac));animation:glow 2.4s ease-in-out infinite alternate}.sh{fill:#fff;opacity:.45;animation:sheen 3.6s ease-in-out infinite}` +
+    `@keyframes glow{from{filter:drop-shadow(0 0 1px var(--ac))}to{filter:drop-shadow(0 0 5px var(--ac))}}` +
+    `@keyframes sheen{60%,100%{transform:translateX(var(--to))}}` +
+    `@media (prefers-reduced-motion:reduce){.fi{animation:none}.sh{display:none}}`
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${H}" viewBox="0 0 ${w} ${H}"><style>${css}</style>${groups}</svg>`
 }
 
@@ -210,10 +217,19 @@ const themePicker = async ($: EngineInterface, { Box, Select }: SvgEls) => {
   )
 }
 
+// Null when there is nothing to draw: a new session has no limits until its first reply,
+// and an empty SVG stretched to the band's width becomes a huge blank box.
 const withPicker = async ($: EngineInterface, els: SvgEls, pills: Pill[], columns: number) => {
   const picker = await themePicker($, els)
-  const row = svgTree(els, pills, columns)
-  return picker ? <els.Box flexDirection="column" gap={1}>{row}{picker}</els.Box> : row
+  // Pip has an Svg of its own: its source never changes, so the minute tick does not restart it.
+  const width = Math.floor(columns * CELL_PX)
+  const row = pills.length ? (
+    <els.Box flexDirection="column">
+      <els.Svg source={critterSvg(width)} alt="Pip, a small creature walking along the bar" width={width} height={CRITTER_H} isInteractive />
+      {svgTree(els, pills, columns)}
+    </els.Box>
+  ) : null
+  return picker && row ? <els.Box flexDirection="column" gap={1}>{row}{picker}</els.Box> : row ?? picker
 }
 
 export const register: Register = on => {
@@ -245,8 +261,9 @@ export const register: Register = on => {
     return { text: summary(await read($, limits), await read($, now)) }
   })
 
-  on('ui.render', { component: 'CommandOutput', props: { command: 'usage-bar' } }, async ($, e) => {
+  on('ui.render', { component: 'CommandOutput', props: { command: 'usage-bar' } }, async ($, e, next) => {
     const pills = await currentPills($)
+    if (!pills.length) return next(e)
     const columns = Math.max(20, (e.viewport?.columns ?? 80) - 4)
     return e.surface === 'terminal'
       ? termTree($.ui.resolve(e), pills)
@@ -261,15 +278,15 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const pills = await currentPills($)
-    return e.surface === 'terminal'
-      ? termTree($.ui.resolve(e), pills)
-      : withPicker($, $.ui.resolve(e), pills, e.props.bodyColumns)
+    if (e.surface === 'terminal') return pills.length ? termTree($.ui.resolve(e), pills) : next(e)
+    return (await withPicker($, $.ui.resolve(e), pills, e.props.bodyColumns)) ?? next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const pills = await currentPills($)
-    return e.surface === 'terminal'
-      ? termTree($.ui.resolve(e), pills)
-      : withPicker($, $.ui.resolve(e), pills, e.props.bodyColumns)
+    const { Text } = $.ui.resolve(e)
+    const empty = <Text dimColor>No rate limits yet. They appear after the first reply on a Pro or Max plan.</Text>
+    if (e.surface === 'terminal') return pills.length ? termTree($.ui.resolve(e), pills) : empty
+    return (await withPicker($, $.ui.resolve(e), pills, e.props.bodyColumns)) ?? empty
   })
 }
