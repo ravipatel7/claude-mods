@@ -10,7 +10,9 @@ A row of pills above the Claude Code prompt showing how much of your plan you've
 | calendar **7d** | 7-day window, same layout |
 | tick inside a bar | **Pace marker**: how much of the window's time has passed. Fill short of the tick means you're under pace; past it, you're using it faster than it refills |
 
-Rate-limit pills appear only on a Claude subscription (Pro / Max).
+Rate-limit pills appear only on a Claude subscription (Pro / Max). In a new session they show up after the first reply; until then the band stays empty.
+
+The bars glow softly. On the desktop app, **Pip**, a small creature, roams along the top of the bar and sits down for a rest at each end of its walk. Hover over Pip and it gets irritated, turns red and runs the other way. VS Code draws Pip too, but has no hover. With "reduce motion" on in your system settings, everything stays still.
 
 ## Where it works
 
@@ -83,6 +85,7 @@ Constants at the top of `hooks/register.tsx`:
 
 - `TINTS`: light and dark background/accent pair per pill
 - `ICONS`: SVG paths
+- `hooks/critter.ts`: Pip's drawing, walking speed and how far it runs
 - `H`, `PAD`, `BAR_W`: pill geometry
 - `CELL_PX`: px per column the desktop reports (7.8 by default). If the row stops short of, or overshoots, the band's right edge, adjust this.
 
